@@ -170,3 +170,87 @@ def test_state_manager_daily_scoping():
     today_only = sm.get_today_signals(today)
     assert len(today_only) == 1
     assert today_only[0].symbol == "TCS"
+
+
+def test_post_market_levels_date_includes_completed_session():
+    """Verify post-market refresh after 15:35 IST includes today's completed bar (e.g. UNOMINDA Dec 3 ATH)."""
+    import pandas as pd
+    from data.holiday_calendar import holiday_calendar
+    from signals.level_calculator import compute_levels_for_symbol
+
+    # Dec 3 at 16:30 IST (market closed): effective levels target date must roll to Dec 4
+    dec3_post_market = KOLKATA_TZ.localize(datetime(2026, 12, 3, 16, 30, 0))
+    target_date = holiday_calendar.get_effective_levels_date(dec3_post_market)
+    assert target_date == date(2026, 12, 4)
+
+    # Dec 4 at 09:30 IST (market open): effective levels target date must remain Dec 4 (exclude Dec 4 bar)
+    dec4_intraday = KOLKATA_TZ.localize(datetime(2026, 12, 4, 9, 30, 0))
+    assert holiday_calendar.get_effective_levels_date(dec4_intraday) == date(2026, 12, 4)
+
+    # Simulate UNOMINDA daily history up to Dec 4 (25 bars ending Dec 4)
+    dates = pd.date_range(end=datetime(2026, 12, 4), periods=25, freq="B")
+    df = pd.DataFrame({
+        "Open": [1380.0] * 25,
+        "High": [1409.7] * 23 + [1446.30, 1441.90],
+        "Low": [1360.0] * 25,
+        "Close": [1385.0] * 23 + [1430.00, 1409.00],
+        "Volume": [1000000] * 25,
+    }, index=dates)
+
+    lvl = compute_levels_for_symbol("UNOMINDA", df, as_of_date=target_date)
+    assert lvl is not None
+    # Dec 3 high (1446.30) MUST be included as ATH, and Dec 4 (1441.90 / 1409.00) strictly excluded
+    assert lvl.ath_high == 1446.30
+    assert lvl.last_close == 1430.00
+
+
+def test_down_stock_never_shows_ath_breakout_in_api_table():
+    """Verify /api/table never tags a down stock as ATH BREAKOUT or matches ATH breakout status."""
+    import asyncio
+    from api.routes import get_table_data
+    from engine.state_manager import state_manager
+
+    orig_levels = dict(state_manager.levels)
+    orig_ticks = dict(state_manager.latest_ticks)
+    try:
+        today = datetime.now(KOLKATA_TZ).date()
+        state_manager.levels = {
+            "UNOMINDA": PrecomputedLevels(
+                symbol="UNOMINDA",
+                calculated_date=today,
+                ath_high=1409.70,
+                ath_date="2026-11-19",
+                high_52w=1409.70,
+                high_52w_date="2026-11-19",
+                donchian_50_high=1409.70,
+                donchian_50_date="2026-11-19",
+                donchian_20_high=1409.70,
+                donchian_20_high_date="2026-11-19",
+                avg_vol_20d=1400000.0,
+                atr_20d=45.0,
+                last_close=1430.00,
+                sector="Auto Ancillaries",
+            )
+        }
+        state_manager.latest_ticks = {
+            "UNOMINDA": PriceTick(
+                symbol="UNOMINDA",
+                ltp=1415.00,  # Above stale 1409.70, but DOWN -1.05% from 1430.00!
+                day_high=1441.90,
+                day_low=1399.00,
+                day_open=1439.10,
+                prev_close=1430.00,
+                p_change=-1.05,
+                volume=850000,
+                turnover_cr=120.0,
+            )
+        }
+        rows = asyncio.run(get_table_data(authorized=True))
+        assert len(rows) == 1
+        row = rows[0]
+        assert row["p_change"] < 0
+        assert row["status"] != "ATH BREAKOUT"
+        assert "ATH" not in row["triggers"]
+    finally:
+        state_manager.levels = orig_levels
+        state_manager.latest_ticks = orig_ticks

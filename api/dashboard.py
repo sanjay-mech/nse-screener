@@ -938,7 +938,6 @@ DASHBOARD_HTML = """
             if (!matchQ) return false;
             if (!scr) return true;
             if (item.triggers && item.triggers.includes(scr)) return true;
-            if (item.status && item.status.includes(scr)) return true;
             return false;
           });
         },

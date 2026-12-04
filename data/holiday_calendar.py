@@ -3,7 +3,7 @@ NSE Market Holiday Calendar and Market Hours Validator.
 Supports dynamic fetch with comprehensive hardcoded fallback for 2025, 2026, and 2027.
 """
 
-from datetime import datetime, date, time
+from datetime import datetime, date, time, timedelta
 from typing import Set, Optional
 import pytz
 import httpx
@@ -131,6 +131,41 @@ class HolidayCalendar:
         end_time = datetime.strptime(settings.TRADING_END, "%H:%M:%S").time()
 
         return start_time <= current_time <= end_time
+
+    def get_next_trading_day(self, from_date: date) -> date:
+        """Return the next trading day strictly after from_date."""
+        d = from_date + timedelta(days=1)
+        while not self.is_trading_day(d):
+            d += timedelta(days=1)
+        return d
+
+    def get_last_trading_day(self, from_date: date) -> date:
+        """Return the most recent trading day strictly before from_date."""
+        d = from_date - timedelta(days=1)
+        while not self.is_trading_day(d):
+            d -= timedelta(days=1)
+        return d
+
+    def get_effective_levels_date(self, now: Optional[datetime] = None) -> date:
+        """
+        Determine the target trading session date for precomputed levels:
+        - Before/during trading hours on a trading day (< 15:35 IST): today (strictly excludes today's bar).
+        - After market close (>= 15:35 IST) on a trading day, or on weekends/holidays:
+          the next trading day (includes today's completed bar).
+        """
+        if now is None:
+            now = datetime.now(KOLKATA_TZ)
+        elif now.tzinfo is None:
+            now = KOLKATA_TZ.localize(now)
+        else:
+            now = now.astimezone(KOLKATA_TZ)
+
+        today = now.date()
+        if not self.is_trading_day(today):
+            return self.get_next_trading_day(today)
+        if now.time() >= time(15, 35):
+            return self.get_next_trading_day(today)
+        return today
 
 
 holiday_calendar = HolidayCalendar()

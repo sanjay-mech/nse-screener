@@ -32,12 +32,17 @@ class AlertDeduplicator:
             today = self._get_current_date()
 
         try:
+            self._cache.clear()
             db_alerts = await self.repo.get_alerts_by_date(today)
             for alert in db_alerts:
                 key = (alert.symbol, alert.alert_date, alert.trigger_types)
-                prev_high = self._cache.get(key, 0.0)
-                if alert.ltp > prev_high:
+                side = getattr(alert, "side", "BUY")
+                if key not in self._cache:
                     self._cache[key] = alert.ltp
+                elif side == "SELL":
+                    self._cache[key] = min(self._cache[key], alert.ltp)
+                else:
+                    self._cache[key] = max(self._cache[key], alert.ltp)
             self._initialized = True
             logger.info(f"Alert deduplicator warmed up with {len(self._cache)} records for {today}.")
         except Exception as e:
@@ -56,17 +61,28 @@ class AlertDeduplicator:
 
         key = (signal.symbol, today, signal.trigger_label)
 
+        side = getattr(signal, "side", "BUY")
+
+        def _is_further_move(last_ltp: float) -> Tuple[bool, float]:
+            if last_ltp <= 0:
+                return False, 0.0
+            if side == "SELL":
+                pct_move = ((last_ltp - signal.ltp) / last_ltp) * 100.0
+            else:
+                pct_move = ((signal.ltp - last_ltp) / last_ltp) * 100.0
+            return pct_move >= settings.RE_ALERT_THRESHOLD_PCT, pct_move
+
         # Check in-memory cache
         if key in self._cache:
             last_alerted_ltp = self._cache[key]
             
             # Check re-alert eligibility
             if settings.ALLOW_RE_ALERT_ON_NEW_HIGH:
-                pct_gain = ((signal.ltp - last_alerted_ltp) / last_alerted_ltp) * 100.0
-                if pct_gain >= settings.RE_ALERT_THRESHOLD_PCT:
-                    return True, f"Re-alert triggered (+{pct_gain:.2f}% above previous alert price ₹{last_alerted_ltp:.2f})"
+                should_re, pct_gain = _is_further_move(last_alerted_ltp)
+                if should_re:
+                    return True, f"Re-alert triggered ({pct_gain:+.2f}% extension from previous alert price ₹{last_alerted_ltp:.2f})"
                 else:
-                    return False, f"Already alerted today at ₹{last_alerted_ltp:.2f} (current gain {pct_gain:.2f}% < threshold {settings.RE_ALERT_THRESHOLD_PCT}%)"
+                    return False, f"Already alerted today at ₹{last_alerted_ltp:.2f} (extension {pct_gain:.2f}% < threshold {settings.RE_ALERT_THRESHOLD_PCT}%)"
             else:
                 return False, f"Already alerted for {signal.trigger_label} today"
 
@@ -76,9 +92,9 @@ class AlertDeduplicator:
             if r.trigger_types == signal.trigger_label:
                 self._cache[key] = r.ltp
                 if settings.ALLOW_RE_ALERT_ON_NEW_HIGH:
-                    pct_gain = ((signal.ltp - r.ltp) / r.ltp) * 100.0
-                    if pct_gain >= settings.RE_ALERT_THRESHOLD_PCT:
-                        return True, f"Re-alert triggered (+{pct_gain:.2f}% above ₹{r.ltp:.2f})"
+                    should_re, pct_gain = _is_further_move(r.ltp)
+                    if should_re:
+                        return True, f"Re-alert triggered ({pct_gain:+.2f}% extension from ₹{r.ltp:.2f})"
                     return False, f"Already logged in DB today at ₹{r.ltp:.2f}"
                 return False, f"Already logged in DB today for {signal.trigger_label}"
 
@@ -89,4 +105,10 @@ class AlertDeduplicator:
         if today is None:
             today = self._get_current_date()
         key = (signal.symbol, today, signal.trigger_label)
-        self._cache[key] = max(self._cache.get(key, 0.0), signal.ltp)
+        side = getattr(signal, "side", "BUY")
+        if key not in self._cache:
+            self._cache[key] = signal.ltp
+        elif side == "SELL":
+            self._cache[key] = min(self._cache[key], signal.ltp)
+        else:
+            self._cache[key] = max(self._cache[key], signal.ltp)

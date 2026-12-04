@@ -113,42 +113,45 @@ class BreakoutDetector:
                 conditions_met=[f"{side} ({title})"]
             )
 
+        is_green_day = tick.p_change >= 0 and (tick.prev_close <= 0 or tick.ltp >= tick.prev_close)
+        is_red_day = tick.p_change <= 0 and (tick.prev_close <= 0 or tick.ltp <= tick.prev_close)
+
         # ==========================================
         # BUY / LONG SIDE CONDITIONS (SEPARATE ALERTS)
         # ==========================================
         # 1. ATH Breakout
-        if levels.ath_high > 0 and buy_price > levels.ath_high and tick.p_change >= 0 and did_hit_recent_buy(levels.ath_high):
+        if levels.ath_high > 0 and buy_price > levels.ath_high and is_green_day and did_hit_recent_buy(levels.ath_high):
             dist = ((buy_price - levels.ath_high) / levels.ath_high) * 100.0
             if dist >= settings.MIN_DISTANCE_ABOVE_LEVEL_PCT and dist <= settings.MAX_DISTANCE_FROM_LEVEL_PCT:
                 signals.append(build_sig("BUY", TriggerType.ATH, "ATH BREAKOUT", levels.ath_high, dist))
 
         # 2. 52W High Breakout
-        if levels.high_52w > 0 and buy_price > levels.high_52w and tick.p_change >= 0 and did_hit_recent_buy(levels.high_52w):
+        if levels.high_52w > 0 and buy_price > levels.high_52w and is_green_day and did_hit_recent_buy(levels.high_52w):
             dist = ((buy_price - levels.high_52w) / levels.high_52w) * 100.0
             if dist >= settings.MIN_DISTANCE_ABOVE_LEVEL_PCT and dist <= settings.MAX_DISTANCE_FROM_LEVEL_PCT:
                 signals.append(build_sig("BUY", TriggerType.HIGH_52W, "52W HIGH", levels.high_52w, dist))
 
         # 3. Donchian 50 High Breakout
-        if levels.donchian_50_high > 0 and buy_price > levels.donchian_50_high and tick.p_change >= 0 and did_hit_recent_buy(levels.donchian_50_high):
+        if levels.donchian_50_high > 0 and buy_price > levels.donchian_50_high and is_green_day and did_hit_recent_buy(levels.donchian_50_high):
             dist = ((buy_price - levels.donchian_50_high) / levels.donchian_50_high) * 100.0
             if dist >= settings.MIN_DISTANCE_ABOVE_LEVEL_PCT and dist <= settings.MAX_DISTANCE_FROM_LEVEL_PCT:
                 signals.append(build_sig("BUY", TriggerType.DC50_HIGH, "DC50 BREAKOUT", levels.donchian_50_high, dist))
 
         # 4. Donchian 20 High Breakout
-        if levels.donchian_20_high > 0 and buy_price > levels.donchian_20_high and tick.p_change >= 0 and did_hit_recent_buy(levels.donchian_20_high):
+        if levels.donchian_20_high > 0 and buy_price > levels.donchian_20_high and is_green_day and did_hit_recent_buy(levels.donchian_20_high):
             dist = ((buy_price - levels.donchian_20_high) / levels.donchian_20_high) * 100.0
             if dist >= settings.MIN_DISTANCE_ABOVE_LEVEL_PCT and dist <= settings.MAX_DISTANCE_FROM_LEVEL_PCT:
                 signals.append(build_sig("BUY", TriggerType.DC20_HIGH, "DC20 BREAKOUT", levels.donchian_20_high, dist))
 
         # 5. Supertrend Daily (10,1) Buy - Fresh Intraday Flip (Red -> Green) only:
         # Prior completed day was Bearish (dir == -1), and price breaks strictly above resistance level today with positive gain
-        is_std_1_buy_flip = (levels.st_daily_10_1_dir == -1 and buy_price > levels.st_daily_10_1_val and tick.p_change >= 0)
+        is_std_1_buy_flip = (levels.st_daily_10_1_dir == -1 and buy_price > levels.st_daily_10_1_val and is_green_day)
         if levels.st_daily_10_1_val > 0 and is_std_1_buy_flip and did_hit_recent_buy(levels.st_daily_10_1_val):
             dist = ((buy_price - levels.st_daily_10_1_val) / levels.st_daily_10_1_val) * 100.0
             signals.append(build_sig("BUY", TriggerType.ST_DAILY_10_1_BUY, "ST DAILY (10,1) BUY FLIP", levels.st_daily_10_1_val, dist))
 
         # 6. Supertrend Daily (10,2) Buy - Fresh Intraday Flip (Red -> Green) only:
-        is_std_2_buy_flip = (levels.st_daily_10_2_dir == -1 and buy_price > levels.st_daily_10_2_val and tick.p_change >= 0)
+        is_std_2_buy_flip = (levels.st_daily_10_2_dir == -1 and buy_price > levels.st_daily_10_2_val and is_green_day)
         if levels.st_daily_10_2_val > 0 and is_std_2_buy_flip and did_hit_recent_buy(levels.st_daily_10_2_val):
             dist = ((buy_price - levels.st_daily_10_2_val) / levels.st_daily_10_2_val) * 100.0
             signals.append(build_sig("BUY", TriggerType.ST_DAILY_10_2_BUY, "ST DAILY (10,2) BUY FLIP", levels.st_daily_10_2_val, dist))
@@ -157,34 +160,34 @@ class BreakoutDetector:
         # SELL / SHORT SIDE CONDITIONS (SEPARATE ALERTS)
         # ==========================================
         # 1. ATL Breakdown
-        if levels.atl_low > 0 and sell_price < levels.atl_low and tick.p_change <= 0 and did_hit_recent_sell(levels.atl_low):
+        if levels.atl_low > 0 and sell_price < levels.atl_low and is_red_day and did_hit_recent_sell(levels.atl_low):
             dist = -((levels.atl_low - sell_price) / levels.atl_low) * 100.0
             signals.append(build_sig("SELL", TriggerType.ATL, "ATL BREAKDOWN", levels.atl_low, dist))
 
         # 2. 52W Low Breakdown
-        if levels.low_52w > 0 and sell_price < levels.low_52w and tick.p_change <= 0 and did_hit_recent_sell(levels.low_52w):
+        if levels.low_52w > 0 and sell_price < levels.low_52w and is_red_day and did_hit_recent_sell(levels.low_52w):
             dist = -((levels.low_52w - sell_price) / levels.low_52w) * 100.0
             signals.append(build_sig("SELL", TriggerType.LOW_52W, "52W LOW BREAKDOWN", levels.low_52w, dist))
 
         # 3. Donchian 50 Low Breakdown
-        if levels.donchian_50_low > 0 and sell_price < levels.donchian_50_low and tick.p_change <= 0 and did_hit_recent_sell(levels.donchian_50_low):
+        if levels.donchian_50_low > 0 and sell_price < levels.donchian_50_low and is_red_day and did_hit_recent_sell(levels.donchian_50_low):
             dist = -((levels.donchian_50_low - sell_price) / levels.donchian_50_low) * 100.0
             signals.append(build_sig("SELL", TriggerType.DC50_LOW, "DC50 BREAKDOWN", levels.donchian_50_low, dist))
 
         # 4. Donchian 20 Low Breakdown
-        if levels.donchian_20_low > 0 and sell_price < levels.donchian_20_low and tick.p_change <= 0 and did_hit_recent_sell(levels.donchian_20_low):
+        if levels.donchian_20_low > 0 and sell_price < levels.donchian_20_low and is_red_day and did_hit_recent_sell(levels.donchian_20_low):
             dist = -((levels.donchian_20_low - sell_price) / levels.donchian_20_low) * 100.0
             signals.append(build_sig("SELL", TriggerType.DC20_LOW, "DC20 BREAKDOWN", levels.donchian_20_low, dist))
 
         # 5. Supertrend Daily (10,1) Sell - Fresh Intraday Flip (Green -> Red) only:
         # Prior completed day was Bullish (dir == 1), and price breaks strictly below support level today with negative change
-        is_std_1_sell_flip = (levels.st_daily_10_1_dir == 1 and sell_price < levels.st_daily_10_1_val and tick.p_change <= 0)
+        is_std_1_sell_flip = (levels.st_daily_10_1_dir == 1 and sell_price < levels.st_daily_10_1_val and is_red_day)
         if levels.st_daily_10_1_val > 0 and is_std_1_sell_flip and did_hit_recent_sell(levels.st_daily_10_1_val):
             dist = -((levels.st_daily_10_1_val - sell_price) / levels.st_daily_10_1_val) * 100.0
             signals.append(build_sig("SELL", TriggerType.ST_DAILY_10_1_SELL, "ST DAILY (10,1) SELL FLIP", levels.st_daily_10_1_val, dist))
 
         # 6. Supertrend Daily (10,2) Sell - Fresh Intraday Flip (Green -> Red) only:
-        is_std_2_sell_flip = (levels.st_daily_10_2_dir == 1 and sell_price < levels.st_daily_10_2_val and tick.p_change <= 0)
+        is_std_2_sell_flip = (levels.st_daily_10_2_dir == 1 and sell_price < levels.st_daily_10_2_val and is_red_day)
         if levels.st_daily_10_2_val > 0 and is_std_2_sell_flip and did_hit_recent_sell(levels.st_daily_10_2_val):
             dist = -((levels.st_daily_10_2_val - sell_price) / levels.st_daily_10_2_val) * 100.0
             signals.append(build_sig("SELL", TriggerType.ST_DAILY_10_2_SELL, "ST DAILY (10,2) SELL FLIP", levels.st_daily_10_2_val, dist))

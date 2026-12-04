@@ -238,10 +238,13 @@ async def get_table_data(
             })
         return rows
 
+    today = datetime.now(KOLKATA_TZ).date()
     for sym, lvl in state_manager.levels.items():
         tick = state_manager.latest_ticks.get(sym)
         ltp = tick.ltp if tick else lvl.last_close
-        if lvl.last_close > 0 and ltp > 0:
+        if tick and getattr(lvl, "calculated_date", today) > today and tick.prev_close > 0:
+            p_change = round(((ltp - tick.prev_close) / tick.prev_close) * 100, 2)
+        elif lvl.last_close > 0 and ltp > 0:
             p_change = round(((ltp - lvl.last_close) / lvl.last_close) * 100, 2)
         elif tick:
             p_change = tick.p_change
@@ -261,14 +264,16 @@ async def get_table_data(
         status = "NORMAL"
         is_retraced = False
         retrace_type = None
+        is_green = p_change >= 0
+        is_red = p_change <= 0
 
-        if dist_ath >= 0:
+        if is_green and dist_ath >= 0:
             status = "ATH BREAKOUT"
-        elif dist_52w >= 0:
+        elif is_green and dist_52w >= 0:
             status = "52W BREAKOUT"
-        elif dist_dc50 >= 0:
+        elif is_green and dist_dc50 >= 0:
             status = "DC50 BREAKOUT"
-        elif lvl.donchian_20_high > 0 and ltp >= lvl.donchian_20_high:
+        elif is_green and lvl.donchian_20_high > 0 and ltp >= lvl.donchian_20_high:
             status = "DC20 BREAKOUT"
         elif lvl.ath_high > 0 and day_high >= lvl.ath_high and ltp < lvl.ath_high:
             status = "ATH RETRACED"
@@ -290,18 +295,18 @@ async def get_table_data(
             status = "NEAR BREAKOUT"
 
         matching_triggers = []
-        if dist_ath >= 0: matching_triggers.append("ATH")
-        if dist_52w >= 0: matching_triggers.append("52W_HIGH")
-        if dist_dc50 >= 0: matching_triggers.append("DC50_HIGH")
-        if lvl.donchian_20_high > 0 and ltp >= lvl.donchian_20_high: matching_triggers.append("DC20_HIGH")
+        if is_green and dist_ath >= 0: matching_triggers.append("ATH")
+        if is_green and dist_52w >= 0: matching_triggers.append("52W_HIGH")
+        if is_green and dist_dc50 >= 0: matching_triggers.append("DC50_HIGH")
+        if is_green and lvl.donchian_20_high > 0 and ltp >= lvl.donchian_20_high: matching_triggers.append("DC20_HIGH")
         if is_retraced:
             matching_triggers.append("RETRACED")
             if retrace_type:
                 matching_triggers.append(f"{retrace_type}_RETRACED")
-        if lvl.atl_low > 0 and ltp <= lvl.atl_low: matching_triggers.append("ATL")
-        if lvl.low_52w > 0 and ltp <= lvl.low_52w: matching_triggers.append("52W_LOW")
-        if lvl.donchian_50_low > 0 and ltp <= lvl.donchian_50_low: matching_triggers.append("DC50_LOW")
-        if lvl.donchian_20_low > 0 and ltp <= lvl.donchian_20_low: matching_triggers.append("DC20_LOW")
+        if is_red and lvl.atl_low > 0 and ltp <= lvl.atl_low: matching_triggers.append("ATL")
+        if is_red and lvl.low_52w > 0 and ltp <= lvl.low_52w: matching_triggers.append("52W_LOW")
+        if is_red and lvl.donchian_50_low > 0 and ltp <= lvl.donchian_50_low: matching_triggers.append("DC50_LOW")
+        if is_red and lvl.donchian_20_low > 0 and ltp <= lvl.donchian_20_low: matching_triggers.append("DC20_LOW")
         if lvl.st_daily_10_1_dir == 1: matching_triggers.append("ST_DAILY_10_1_BUY")
         else: matching_triggers.append("ST_DAILY_10_1_SELL")
         if lvl.st_daily_10_2_dir == 1: matching_triggers.append("ST_DAILY_10_2_BUY")

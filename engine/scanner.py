@@ -69,10 +69,12 @@ class BreakoutScanner:
                 symbols = await universe_manager.get_symbols()
                 state_manager.active_universe = symbols
             if not state_manager.levels:
+                target_date = holiday_calendar.get_effective_levels_date(now_dt)
                 db_levels = await self.repo.get_all_stock_levels()
-                if db_levels:
+                valid_db_levels = [row for row in db_levels if row.calculated_date >= target_date]
+                if valid_db_levels and len(valid_db_levels) >= len(symbols) * 0.8:
                     levels_map = {}
-                    for row in db_levels:
+                    for row in valid_db_levels:
                         levels_map[row.symbol] = PrecomputedLevels(
                             symbol=row.symbol,
                             calculated_date=row.calculated_date,
@@ -147,8 +149,9 @@ class BreakoutScanner:
 
                 levels = state_manager.levels.get(sym)
                 if levels and levels.last_close > 0:
-                    tick.prev_close = levels.last_close
-                    tick.p_change = round(((tick.ltp - levels.last_close) / levels.last_close) * 100, 2)
+                    if tick.source != "NSE_BULK" or tick.prev_close <= 0:
+                        tick.prev_close = levels.last_close
+                        tick.p_change = round(((tick.ltp - levels.last_close) / levels.last_close) * 100, 2)
 
                 state_manager.update_tick(tick)
 

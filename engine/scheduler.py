@@ -89,13 +89,15 @@ class ScreenerEngine:
         state_manager.active_universe = symbols
         logger.info(f"Loaded {len(symbols)} symbols into active universe.")
 
-        # 4. Check if levels exist in database for today, or compute them
+        # 4. Check if levels exist in database for effective trading session, or compute them
+        target_date = holiday_calendar.get_effective_levels_date()
         db_levels = await self.repo.get_all_stock_levels()
+        valid_db_levels = [row for row in db_levels if row.calculated_date >= target_date]
         levels_map: Dict[str, PrecomputedLevels] = {}
 
-        if db_levels and db_levels[0].calculated_date == today and len(db_levels) >= len(symbols) * 0.8:
-            logger.info(f"Found {len(db_levels)} valid precomputed levels for today in database.")
-            for row in db_levels:
+        if valid_db_levels and len(valid_db_levels) >= len(symbols) * 0.95:
+            logger.info(f"Found {len(valid_db_levels)} valid precomputed levels for {target_date} in database.")
+            for row in valid_db_levels:
                 levels_map[row.symbol] = PrecomputedLevels(
                     symbol=row.symbol,
                     calculated_date=row.calculated_date,
@@ -156,11 +158,10 @@ class ScreenerEngine:
         if not symbols:
             return
 
-        logger.info(f"Rebuilding breakout levels and Supertrend for {len(symbols)} symbols...")
+        target_date = holiday_calendar.get_effective_levels_date()
+        logger.info(f"Rebuilding breakout levels and Supertrend for {len(symbols)} symbols (target session: {target_date})...")
         hist_data = await yahoo_client.fetch_historical_daily(symbols, period="max")
         hist_15m = await yahoo_client.fetch_15m_history(symbols, period="5d")
-        today = datetime.now(KOLKATA_TZ).date()
-        state_manager.clear_today_signals()
 
         levels_list_for_db = []
         levels_map: Dict[str, PrecomputedLevels] = {}
@@ -172,12 +173,12 @@ class ScreenerEngine:
                 logger.warning(f"Re-pulling clean history for {sym} due to: {gap_reason}")
 
             df_15 = hist_15m.get(sym)
-            lvl = compute_levels_for_symbol(sym, df, as_of_date=today, sector=get_stock_sector(sym), df_15m=df_15)
+            lvl = compute_levels_for_symbol(sym, df, as_of_date=target_date, sector=get_stock_sector(sym), df_15m=df_15)
             if lvl:
                 levels_map[sym] = lvl
                 levels_list_for_db.append({
                     "symbol": lvl.symbol,
-                    "calculated_date": today,
+                    "calculated_date": target_date,
                     "ath_high": lvl.ath_high,
                     "ath_date": lvl.ath_date,
                     "high_52w": lvl.high_52w,

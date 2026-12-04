@@ -16,8 +16,12 @@ from typing import Dict, List, Optional, Tuple
 import pandas as pd
 import yfinance as yf
 from loguru import logger
+import pytz
+from config.settings import settings
 from data.symbol_mapper import nse_to_yahoo_ticker, yahoo_to_nse_symbol
 from signals.models import PriceTick
+
+KOLKATA_TZ = pytz.timezone(settings.TIMEZONE)
 
 
 class YahooClient:
@@ -68,6 +72,28 @@ class YahooClient:
             except Exception as e:
                 logger.warning(f"Error downloading batch from Yahoo ({chunk[:3]}...): {e}")
 
+        # Retry any tickers that were missed in batch download
+        missing = [t for t in tickers if t not in results]
+        if missing:
+            logger.warning(f"Retrying {len(missing)} missed tickers individually from Yahoo...")
+            for t in missing:
+                try:
+                    df = yf.download(
+                        tickers=t,
+                        period=period,
+                        interval="1d",
+                        auto_adjust=False,
+                        progress=False,
+                        threads=False
+                    )
+                    if isinstance(df.columns, pd.MultiIndex):
+                        df.columns = df.columns.get_level_values(0)
+                    df = df.dropna(how="all")
+                    if not df.empty and "Close" in df.columns:
+                        results[t] = df
+                except Exception as e:
+                    logger.warning(f"Individual retry failed for {t}: {e}")
+
         return results
 
     async def fetch_historical_daily(
@@ -105,7 +131,7 @@ class YahooClient:
         try:
             data = yf.download(
                 tickers=" ".join(chunk),
-                period="1d",
+                period="2d",
                 interval="5m",
                 auto_adjust=False,
                 group_by="ticker",
@@ -115,6 +141,8 @@ class YahooClient:
 
             if data.empty:
                 return {}
+
+            today_ist = datetime.now(KOLKATA_TZ).date()
 
             for t in chunk:
                 df = None
@@ -127,19 +155,34 @@ class YahooClient:
                     df = data
 
                 if df is not None and not df.empty and "Close" in df.columns:
-                    valid_df = df.dropna(subset=["Close"])
-                    if not valid_df.empty:
+                    all_valid_df = df.dropna(subset=["Close"])
+                    if not all_valid_df.empty:
+                        if all_valid_df.index.tzinfo is not None:
+                            dates_ist = all_valid_df.index.tz_convert(KOLKATA_TZ).date
+                        else:
+                            dates_ist = pd.to_datetime(all_valid_df.index).date
+                        latest_date = max(dates_ist)
+                        valid_df = all_valid_df[dates_ist == latest_date]
+                        prior_df = all_valid_df[dates_ist < latest_date]
+
                         last_row = valid_df.iloc[-1]
                         ltp = float(last_row["Close"])
                         day_high = float(valid_df["High"].max())
                         day_low = float(valid_df["Low"].min())
                         day_open = float(valid_df["Open"].iloc[0])
                         volume = int(valid_df["Volume"].sum())
-                        
+
                         nse_sym = yahoo_to_nse_symbol(t)
-                        prev_close = day_open
+                        yahoo_prior_close = float(prior_df["Close"].iloc[-1]) if not prior_df.empty else 0.0
                         if prev_closes and nse_sym in prev_closes and prev_closes[nse_sym] > 0:
                             prev_close = prev_closes[nse_sym]
+                            # Guard: if 5m data confirms today's session AND prior day close exists,
+                            # reject stale prev_close (>2 trading days old) if Yahoo prior close differs sharply? No,
+                            # only fallback to yahoo_prior_close if prev_closes was absent.
+                        elif yahoo_prior_close > 0:
+                            prev_close = yahoo_prior_close
+                        else:
+                            prev_close = day_open
 
                         p_change = round(((ltp - prev_close) / prev_close) * 100, 2) if prev_close > 0 else 0.0
 
